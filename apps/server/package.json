@@ -1,0 +1,4 @@
+{ "name": "@arena/server", "private": true, "version": "0.1.0", "type": "module",
+  "scripts": { "dev": "tsx watch src/server.ts", "start": "tsx src/server.ts", "test": "vitest run", "typecheck": "tsc -p .", "smoke": "node scripts/smoke.mjs" },
+  "dependencies": { "@arena/shared": "*", "ws": "^8.18.0" },
+  "devDependencies": { "@types/node": "^22.0.0", "@types/ws": "^8.5.12", "tsx": "^4.19.0", "typescript": "^5.5.0", "vitest": "^2.1.0" } }
