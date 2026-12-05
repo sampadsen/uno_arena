@@ -32,13 +32,29 @@ export function Card({ color = null, value, action, label, faceDown, dim }: Card
   const name = faceDown ? "Face-down card" : `${color ?? "Wild"} ${label ?? value ?? action ?? ""}`.trim();
 
   /* Corner pip: number/label + shape symbol below it */
+  /* For REVERSE, corners show a small double-arrow icon instead of text+symbol */
+  const reverseCornerPip = (
+    <svg width="22" height="18" viewBox="0 0 22 18" x="2" y="6">
+      {/* Top arrow → */}
+      <path d="M2 5 Q11 1 18 5 L15 2 M18 5 L15 8" fill="none" stroke={ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      {/* Bottom arrow ← */}
+      <path d="M20 13 Q11 17 4 13 L7 16 M4 13 L7 10" fill="none" stroke={ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+
   const corner = (
     <g>
-      {text && action !== "WILD" && (
-        <text x="9" y="25" fontSize="18" fontWeight="900" fill={ink} fontFamily="var(--font-display)"
-          stroke={ink === "#fff" ? "none" : "rgba(255,255,255,.15)"} strokeWidth="3" paintOrder="stroke">{text}</text>
+      {action === "REVERSE" ? (
+        reverseCornerPip
+      ) : (
+        <>
+          {text && action !== "WILD" && (
+            <text x="9" y="25" fontSize="18" fontWeight="900" fill={ink} fontFamily="var(--font-display)"
+              stroke={ink === "#fff" ? "none" : "rgba(255,255,255,.15)"} strokeWidth="3" paintOrder="stroke">{text}</text>
+          )}
+          {sym && <Shape name={sym} x={7} y={30} size={16} fill={ink} opacity={0.9} />}
+        </>
       )}
-      {sym && <Shape name={sym} x={7} y={30} size={16} fill={ink} opacity={0.9} />}
     </g>
   );
 
@@ -110,15 +126,36 @@ export function Card({ color = null, value, action, label, faceDown, dim }: Card
               </svg>
             )}
 
-            {/* Reverse icon */}
-            {action === "REVERSE" && (
-              <svg {...icon}>
-                <path d="M5 10c0-3.3 2.7-6 6-6h8" />
-                <path d="M19 14c0 3.3-2.7 6-6 6H5" />
-                <polyline points="17,6 21,10 17,14" />
-                <polyline points="7,10 3,14 7,18" />
-              </svg>
-            )}
+            {/* Reverse icon — classic UNO double-arrow oval design */}
+            {action === "REVERSE" && (() => {
+              const rInk = wild || LIGHT_INK.has(color as CardColor) ? "#fff" : DARK;
+              const drk = rInk === "#fff" ? "#000" : "#fff";
+              return (
+                <g>
+                  {/* ── Oval ring ── */}
+                  <ellipse cx="50" cy="72" rx="30" ry="42"
+                    fill="none" stroke={drk} strokeWidth="9" strokeOpacity="0.5" />
+                  <ellipse cx="50" cy="72" rx="30" ry="42"
+                    fill="none" stroke={rInk} strokeWidth="6" />
+
+                  {/* ── Top arrow: curves from bottom-left to top-right, arrowhead at top-right ── */}
+                  {/* Outline (dark shadow) */}
+                  <path d="M31 74 C31 56 42 46 55 48 L50 40 L67 55 L52 58 L57 50 C46 48 37 57 37 74 Z"
+                    fill={drk} opacity="0.5" />
+                  {/* Fill */}
+                  <path d="M31 74 C31 56 42 46 55 48 L50 40 L67 55 L52 58 L57 50 C46 48 37 57 37 74 Z"
+                    fill={rInk} />
+
+                  {/* ── Bottom arrow: mirrors top, curves from top-right to bottom-left, arrowhead at bottom-left ── */}
+                  {/* Outline */}
+                  <path d="M69 70 C69 88 58 98 45 96 L50 104 L33 89 L48 86 L43 94 C54 96 63 87 63 70 Z"
+                    fill={drk} opacity="0.5" />
+                  {/* Fill */}
+                  <path d="M69 70 C69 88 58 98 45 96 L50 104 L33 89 L48 86 L43 94 C54 96 63 87 63 70 Z"
+                    fill={rInk} />
+                </g>
+              );
+            })()}
 
             {/* Centre number / label */}
             {text && (

@@ -1,7 +1,7 @@
-import { faceOf, type CardColor } from "@arena/shared";
+import { faceOf, fpFaceOf, type CardColor } from "@arena/shared";
 import type { CardProps } from "./components/Card";
 
-export function propsOf(defId: string): CardProps {
+export function propsOf(defId: string, side?: "LIGHT" | "DARK"): CardProps {
   // ── Flex cards ──────────────────────────────────────────────────────────────
   if (defId.startsWith("fx-")) {
     if (defId === "fx-wild-allflip")  return { action: "WILD", label: "FLIP" };
@@ -20,6 +20,22 @@ export function propsOf(defId: string): CardProps {
 
   // ── Flip cards ──────────────────────────────────────────────────────────────
   if (defId.startsWith("fp-")) {
+    if (side) {
+      const ff = fpFaceOf(defId, side);
+      if (ff) {
+        if (ff.kind === "wild-l" || ff.kind === "wild-d") return { action: "WILD" };
+        if (ff.kind === "wd2")     return { action: "WILD", label: "+2" };
+        if (ff.kind === "wdc")     return { action: "WILD", label: "+COL" };
+        const color = ff.color as CardColor;
+        if (ff.kind === "num")     return { color, value: ff.value };
+        if (ff.kind === "d1")      return { color, label: "+1" };
+        if (ff.kind === "d5")      return { color, label: "+5" };
+        if (ff.kind === "rev")     return { color, action: "REVERSE" };
+        if (ff.kind === "skip")    return { color, action: "SKIP" };
+        if (ff.kind === "skipall") return { color, action: "SKIP" };
+        if (ff.kind === "flip")    return { color, label: "FLIP" };
+      }
+    }
     if (defId === "fp-wild")  return { action: "WILD" };
     if (defId === "fp-wd2")   return { action: "WILD", label: "+2" };
     const parts = defId.split("-"); // ["fp", color, kind]
@@ -48,6 +64,9 @@ export function propsOf(defId: string): CardProps {
   }
 
   // ── No Mercy extra cards ────────────────────────────────────────────────────
+  if (defId === "w10") return { action: "WILD", label: "+10" };
+  if (defId === "wsa") return { action: "WILD", label: "SKP*" };
+  if (defId === "wdc") return { action: "WILD", label: "DISC" };
   if (defId.startsWith("nm-")) {
     if (defId === "nm-wrd4")     return { action: "WILD", label: "REV+4" };
     if (defId === "nm-wd6")      return { action: "WILD", label: "+6" };

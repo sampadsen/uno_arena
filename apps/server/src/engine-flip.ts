@@ -25,9 +25,10 @@ export interface FpState {
   winner: string | null;
   pendingChallenge: {
     type: "wd2" | "wdc";
-    challengerId: string;  // who may challenge (the NEXT player)
-    actorId: string;       // who played the wild
-    handSnapshot: CardInstance[]; // actor's hand before playing
+    challengerId: string;   // who may challenge (the NEXT player)
+    actorId: string;        // who played the wild
+    handSnapshot: CardInstance[]; // actor's hand BEFORE playing the wild
+    colorBeforeWild: string;      // the color that was active BEFORE the wild was played
   } | null;
   pendingWdcDraw: {        // Wild Draw Color: draw until color found
     targetId: string;
@@ -78,16 +79,39 @@ function validColors(side: "LIGHT" | "DARK"): string[] {
 }
 
 // ─── Playability ──────────────────────────────────────────────────────────────
+
+/**
+ * Core fit check for a single card against the current game state.
+ *
+ * UNO Flip playability rules:
+ *  - Wild cards (wild-l, wild-d, flip*) → always playable (wild-l/d have extra restriction checked separately)
+ *  - Non-wild: playable if  (a) color matches current color, OR
+ *                           (b) kind matches top-discard kind AND value matches for number cards
+ */
 function fpFits(s: FpState, card: CardInstance): boolean {
   const f = fpFaceOf(card.defId, s.side);
   if (!f) return false;
+
+  // Wild Draw Two (wd2) and Wild Draw Color (wdc) are restricted wilds —
+  // their extra "no matching color in hand" restriction is enforced in
+  // fpPlayableIds (not here, so we can read the full hand there).
   if (f.isWild) return true;
+
+  // (a) Color match
   if (f.color === s.color) return true;
+
+  // (b) Kind + value match against top of discard
   const top = s.discard.at(-1);
   if (!top) return false;
   const tf = fpFaceOf(top.defId, s.side);
   if (!tf) return false;
-  if (tf.kind === f.kind) return true;
+
+  // Same action kind (skip, rev, d1, d5, skipall, flip) → playable
+  if (tf.kind === f.kind && f.kind !== "num") return true;
+
+  // Number cards: same kind AND same value
+  if (tf.kind === "num" && f.kind === "num" && tf.value === f.value) return true;
+
   return false;
 }
 
@@ -103,8 +127,17 @@ export function fpPlayableIds(s: FpState, pid: string): string[] {
   if (s.winner) return [];
   const p = s.players[s.cur];
   if (!p || p.id !== pid) return [];
-  const hand = s.drawn ? p.hand.filter(c => c.id === s.drawn) : p.hand;
-  return hand.filter(c => fpFits(s, c)).map(c => c.id);
+  const fullHand = p.hand;
+  const hand = s.drawn ? fullHand.filter(c => c.id === s.drawn) : fullHand;
+  return hand.filter(c => {
+    const f = fpFaceOf(c.defId, s.side);
+    if (!f) return false;
+    // Restricted wilds: only playable when no matching-color non-wild in hand
+    if (f.kind === "wd2" || f.kind === "wdc") {
+      return fpWildRestricted(s, fullHand);
+    }
+    return fpFits(s, c);
+  }).map(c => c.id);
 }
 
 // ─── Game creation ────────────────────────────────────────────────────────────
@@ -165,8 +198,8 @@ export function fpPlay(
 
   if (needsColor && (!col || !cols.includes(col))) return bad("NEED_COLOR");
 
-  // Wild Draw Two / Wild Draw Color: restricted
-  if ((f.kind === "wd2" || f.kind === "wdc") && !fpWildRestricted(s, p.hand)) return bad("ILLEGAL_MOVE");
+  // Capture the color BEFORE we update it, so the challenge check works correctly
+  const colorBeforePlay = s.color;
 
   const ev: FpEv[] = [{ type: "PLAY", actor: pid, defId: card.defId }];
   const handSnapBefore = p.hand.filter(c => c.id !== cardId); // snapshot before removing
@@ -182,12 +215,11 @@ export function fpPlay(
   // ── Flip card: flip the entire deck ──
   if (f.kind === "flip") {
     s.side = s.side === "LIGHT" ? "DARK" : "LIGHT";
-    // After flip, pick a valid starting color for the new side
+    // After flip, map current color to its pair on the new side
     const newSideColors = validColors(s.side);
-    // Keep same relative color if possible (use color pair), else first color
     const paired = s.side === "DARK"
-      ? FP_COLOR_PAIR[s.color.toLowerCase() as keyof typeof FP_COLOR_PAIR]?.toUpperCase()
-      : Object.entries(FP_COLOR_PAIR).find(([, v]) => v === s.color.toLowerCase())?.[0]?.toUpperCase();
+      ? FP_COLOR_PAIR[colorBeforePlay.toLowerCase() as keyof typeof FP_COLOR_PAIR]?.toUpperCase()
+      : Object.entries(FP_COLOR_PAIR).find(([, v]) => v === colorBeforePlay.toLowerCase())?.[0]?.toUpperCase();
     s.color = (paired && newSideColors.includes(paired)) ? paired : newSideColors[0]!;
     ev.push({ type: "FLIP", actor: pid });
     stepFp(s);
@@ -208,17 +240,17 @@ export function fpPlay(
     return { ok: true, ev };
   }
 
-  // ── Wild Draw Two (light): choose color, next player draws 2 and loses turn, with challenge ──
+  // ── Wild Draw Two (light): choose color, next player draws 2, with challenge option ──
   if (f.kind === "wd2") {
     s.color = col!;
     const nextIdx = (((s.cur + s.dir) % n) + n) % n;
     const victim = s.players[nextIdx]!;
-    // Set up pending challenge — victim decides to challenge or accept
     s.pendingChallenge = {
       type: "wd2",
       challengerId: victim.id,
       actorId: pid,
       handSnapshot: handSnapBefore,
+      colorBeforeWild: colorBeforePlay,
     };
     return { ok: true, ev };
   }
@@ -228,12 +260,12 @@ export function fpPlay(
     s.color = col!;
     const nextIdx = (((s.cur + s.dir) % n) + n) % n;
     const victim = s.players[nextIdx]!;
-    // Set up pending challenge for WDC too
     s.pendingChallenge = {
       type: "wdc",
       challengerId: victim.id,
       actorId: pid,
       handSnapshot: handSnapBefore,
+      colorBeforeWild: colorBeforePlay,
     };
     return { ok: true, ev };
   }
@@ -295,17 +327,18 @@ export function fpPlay(
 // ─── Challenge ────────────────────────────────────────────────────────────────
 export function fpChallenge(s: FpState, challengerId: string, rng: Rng): FpRes {
   if (!s.pendingChallenge || s.pendingChallenge.challengerId !== challengerId) return bad("ILLEGAL_MOVE");
-  const { type, actorId, handSnapshot } = s.pendingChallenge;
+  const { type, actorId, handSnapshot, colorBeforeWild } = s.pendingChallenge;
+  // Use the color that was active BEFORE the wild was played to determine guilt.
+  // s.color is now the NEW color the actor declared — we must NOT use that.
   const ev: FpEv[] = [{ type: "CHALLENGE", actor: challengerId }];
 
   const actorP = s.players.find(p => p.id === actorId)!;
   const challenger = s.players.find(p => p.id === challengerId)!;
 
-  // Was actor guilty? They must have had a matching-color non-wild card
-  const prevColor = s.color; // color was set before pendingChallenge
+  // Was actor guilty? They must have had a matching-color non-wild card BEFORE playing
   const guilty = handSnapshot.some(c => {
     const f = fpFaceOf(c.defId, s.side);
-    return f && !f.isWild && f.color === prevColor;
+    return f && !f.isWild && f.color === colorBeforeWild;
   });
 
   s.pendingChallenge = null;

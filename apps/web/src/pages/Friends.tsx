@@ -1,15 +1,20 @@
 import { useState } from "react";
-import { GAME_MODES } from "@arena/shared";
+import { type GameMode } from "@arena/shared";
 import { NameField, SizePicker } from "../components/Fields";
 import { t, type Key } from "../i18n";
 import { useNet } from "../net/store";
 import { Link } from "../router";
 import { profile, saveName } from "../profile";
 
+/** Modes the server currently supports */
+const SUPPORTED_MODES: GameMode[] = ["classic", "no-mercy", "all-wild", "flip", "flex"];
+
 export function Friends({ code: pre, mode: m0 }: { code?: string | undefined; mode?: string | undefined }) {
   const { send, status } = useNet();
   const [name, setName] = useState(profile().name), [size, setSize] = useState(4), [code, setCode] = useState(pre ?? "");
-  const [mode, setMode] = useState(m0 === "classic" || !m0 ? "classic" : "classic"), [msg, setMsg] = useState("");
+  const [mode, setMode] = useState<GameMode>(
+    (SUPPORTED_MODES.includes(m0 as GameMode) ? m0 : "classic") as GameMode
+  ), [msg, setMsg] = useState("");
   const who = () => { const n = name.trim() || "Guest"; saveName(n); return { name: n, avatar: profile().avatar }; };
   const busy = status === "connecting";
   return (
@@ -17,12 +22,12 @@ export function Friends({ code: pre, mode: m0 }: { code?: string | undefined; mo
       <h1>{t("choose.friends")}</h1>
       <NameField value={name} onChange={setName} />
       <div className="grid2">
-        <form className="panel" onSubmit={(e) => { e.preventDefault(); send({ type: "room:create", playerCount: size, mode: mode as "classic", ...who() }); }}>
+        <form className="panel" onSubmit={(e) => { e.preventDefault(); send({ type: "room:create", playerCount: size, mode, ...who() }); }}>
           <h2>{t("friends.create")}</h2>
           <div className="field"><span>{t("setup.players")}</span><SizePicker options={[2, 3, 4, 5, 6]} value={size} onChange={setSize} /></div>
           <div className="field"><label htmlFor="md">{t("friends.mode")}</label>
-            <select id="md" value={mode} onChange={(e) => setMode(e.target.value)}>
-              {GAME_MODES.map((g) => <option key={g} value={g} disabled={g !== "classic"}>{t(`mode.${g}.name` as Key)}{g !== "classic" ? ` (${t("friends.soon")})` : ""}</option>)}
+            <select id="md" value={mode} onChange={(e) => setMode(e.target.value as GameMode)}>
+              {SUPPORTED_MODES.map((g) => <option key={g} value={g}>{t(`mode.${g}.name` as Key)}</option>)}
             </select></div>
           <button className="btn btn-primary" disabled={busy}>{t("friends.create")}</button>
         </form>

@@ -236,7 +236,7 @@ export function botMove(s: GState, pid: string, rng: Rng): Move {
   const p = s.players.find((x) => x.id === pid)!, ids = playableIds(s, pid);
   if (!ids.length) return s.drawn ? { kind: "pass" } : { kind: "draw" };
   const tally: Record<string, number> = {};
-  for (const c of p.hand) { const col = faceOf(c.defId).color; if (col) tally[col] = (tally[col] ?? 0) + 1; }
+  for (const c of p.hand) { const col = faceOf(c.defId).color; if (col && CLASSIC_COLORS.includes(col)) tally[col] = (tally[col] ?? 0) + 1; }
   const best = ids.map((id) => p.hand.find((c) => c.id === id)!).map((c) => {
     const f = faceOf(c.defId);
     // No Mercy: prioritise stacking draw cards when pending > 0

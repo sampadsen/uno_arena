@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { COLOR_SYMBOL, type CardColor, type PlayerView, type PublicPlayer } from "@arena/shared";
 import { Card } from "../components/Card";
+import { ActionOverlay } from "../components/ActionOverlay";
 import { Avatar } from "../components/Fields";
 import { propsOf } from "../cardProps";
 import { t } from "../i18n";
@@ -57,26 +58,31 @@ function say(v: PlayerView): string {
     : e.type === "FLIP" ? "🔄 Deck flipped!"
     : e.type === "CHALLENGE_WIN" ? `✅ ${nm(e.actor)} won the challenge`
     : e.type === "CHALLENGE_FAIL" ? `❌ ${nm(e.actor)} lost the challenge`
+    : e.type === "DISCARD_COLOR" ? `🗑️ ${nm(e.actor)} discarded ${e.n ?? 0} cards`
     : e.type === "LEFT" ? t("game.left") : "").filter(Boolean).join(" · ");
 }
 
 /** Is this defId a wild/colorless card? */
-function isWildDefId(defId: string, side?: "LIGHT" | "DARK"): boolean {
+function isWildDefId(defId: string, _side?: "LIGHT" | "DARK"): boolean {
   if (defId.startsWith("fx-wild-") || defId === "fx-wild-allflip") return true;
   if (defId === "fp-wild" || defId === "fp-wd2") return true;
-  if (defId === "wild" || defId === "w4") return true;
+  if (defId === "wild" || defId === "w4" || defId === "w10" || defId === "wsa" || defId === "wdc") return true;
   if (defId.startsWith("aw-")) return true;
-  if (defId.startsWith("nm-w")) return true;
+  if (defId.startsWith("nm-w") || defId === "nm-roulette") return true;
   return false;
 }
 
-function positionOpps(players: PublicPlayer[], myId: string): Partial<Record<OppPos, PublicPlayer>> {
+function positionOpps(players: PublicPlayer[], myId: string): { top: PublicPlayer[]; left?: PublicPlayer; right?: PublicPlayer } {
   const myIdx = players.findIndex((p) => p.id === myId);
   const n = players.length;
   const after = (k: number): PublicPlayer => players[(myIdx + k) % n]!;
-  if (n === 2) return { top: after(1) };
-  if (n === 3) return { right: after(1), left: after(2) };
-  return { right: after(1), top: after(2), left: after(3) };
+  if (n <= 1) return { top: [] };
+  if (n === 2) return { top: [after(1)] };
+  if (n === 3) return { top: [], left: after(1), right: after(2) };
+  // 4+ players: clockwise around table from You (bottom): left -> top... -> right
+  const top: PublicPlayer[] = [];
+  for (let k = 2; k <= n - 2; k++) top.push(after(k));
+  return { left: after(1), top, right: after(n - 1) };
 }
 
 // ─── Card fan ─────────────────────────────────────────────────────────────────
@@ -95,7 +101,7 @@ function CardFan({ count, pos }: { count: number; pos: OppPos }) {
   );
 }
 
-// ─── Opponent panel ───────────────────────────────────────────────────────────
+// ─── Opponent seat (boxless: floating nameplate + cards only) ────────────────
 function OppPanel({ player, pos, isCurrent, powerState }: {
   player: PublicPlayer; pos: OppPos; isCurrent: boolean; powerState?: "GREEN" | "RED"
 }) {
@@ -106,14 +112,17 @@ function OppPanel({ player, pos, isCurrent, powerState }: {
         <Avatar name={player.name} color={player.avatar} />
         <div className="opp-meta">
           <b>{player.name}</b>
-          {player.isBot && <span className="tag">{t("game.bot")}</span>}
-          {!player.isBot && player.connection !== "ONLINE" && <span className="tag warn">{t("game.auto")}</span>}
-          {player.eliminated && <span className="tag eliminated-tag">OUT</span>}
-          {powerState && (
-            <span className={`power-badge ${powerState === "GREEN" ? "power-green" : "power-red"}`}>
-              {powerState === "GREEN" ? "⚡" : "🔴"}
-            </span>
-          )}
+          <div className="opp-tags">
+            <span className="opp-count" title={`${player.handCount} cards`}>{player.handCount}</span>
+            {player.isBot && <span className="tag">{t("game.bot")}</span>}
+            {!player.isBot && player.connection !== "ONLINE" && <span className="tag warn">{t("game.auto")}</span>}
+            {player.eliminated && <span className="tag eliminated-tag">OUT</span>}
+            {powerState && (
+              <span className={`power-badge ${powerState === "GREEN" ? "power-green" : "power-red"}`}>
+                {powerState === "GREEN" ? "⚡" : "🔴"}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       <CardFan count={player.handCount} pos={pos} />
@@ -121,19 +130,83 @@ function OppPanel({ player, pos, isCurrent, powerState }: {
   );
 }
 
-// ─── Direction arrow ──────────────────────────────────────────────────────────
-function DirectionArrow({ direction }: { direction: string }) {
+// ─── Circular turn-order arrows between every player ──────────────────────────
+function ellipticalArc(cx: number, cy: number, rx: number, ry: number, a1Deg: number, a2Deg: number) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const pt = (d: number) => [cx + rx * Math.sin(rad(d)), cy - ry * Math.cos(rad(d))] as const;
+  const [x1, y1] = pt(a1Deg);
+  const [x2, y2] = pt(a2Deg);
+  const large = Math.abs(a2Deg - a1Deg) > 180 ? 1 : 0;
+  const path = `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  // Tangent along increasing angle at end point (x2, y2)
+  const tx = rx * Math.cos(rad(a2Deg));
+  const ty = ry * Math.sin(rad(a2Deg));
+  const len = Math.hypot(tx, ty) || 1;
+  const ux = tx / len, uy = ty / len;
+  const nx = -uy, ny = ux;
+  const headLen = 13, headHalf = 7.5;
+  const tipX = x2 + ux * 2, tipY = y2 + uy * 2;
+  const baseX = tipX - ux * headLen, baseY = tipY - uy * headLen;
+  const head = `M ${(baseX + nx * headHalf).toFixed(1)} ${(baseY + ny * headHalf).toFixed(1)} L ${tipX.toFixed(1)} ${tipY.toFixed(1)} L ${(baseX - nx * headHalf).toFixed(1)} ${(baseY - ny * headHalf).toFixed(1)}`;
+  return { path, head };
+}
+
+function TurnRing({ direction, playerCount }: { direction: string; playerCount: number }) {
   const cw = direction === "CLOCKWISE";
+  // Angles (deg clockwise from 12 o'clock) sitting right in the gaps between players
+  const angles: [number, number][] =
+    playerCount <= 2
+      ? [[42, 138], [222, 318]]
+      : playerCount === 3
+        ? [[-56, 56], [106, 164], [196, 254]]
+        : [[18, 72], [108, 162], [198, 252], [288, 342]];
+
+  const segs = angles.map(([a1, a2]) => ellipticalArc(150, 125, 132, 108, a1, a2));
+
   return (
-    <div className="dir-wrapper" data-cw={cw} title={direction}>
-      <svg className="dir-svg" viewBox="0 0 80 80" aria-label={direction}>
-        <circle cx="40" cy="40" r="26"
-          fill="rgba(242,184,75,0.07)" stroke="rgba(242,184,75,0.22)" strokeWidth="7" />
-        <path d="M 40 14 A 26 26 0 1 1 17.5 53"
-          fill="none" stroke="#f2b84b" strokeWidth="6" strokeLinecap="round" />
-        <path d="M 17.5 53 L 9 44 M 17.5 53 L 24.5 44"
-          stroke="#f2b84b" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+    <div className="turn-ring" data-cw={cw} aria-label={direction} title={direction}>
+      <svg className="turn-ring-svg" viewBox="0 0 300 250" preserveAspectRatio="none" fill="none">
+        {/* Subtle full orbital track */}
+        <ellipse cx="150" cy="125" rx="132" ry="108" className="turn-ring-track" />
+        {/* Individual curved arrows between each pair of adjacent players */}
+        {segs.map((s, i) => (
+          <g key={i} className="turn-ring-seg">
+            <path d={s.path} className="turn-ring-arc" />
+            <path d={s.head} className="turn-ring-head" />
+          </g>
+        ))}
       </svg>
+    </div>
+  );
+}
+
+// ─── 3-D Draw Deck Stack (lower-left corner of the player) ────────────────────
+function DrawStack({ count, disabled, mustDraw, onDraw }: { count: number; disabled: boolean; mustDraw: boolean; onDraw: () => void }) {
+  const layers = count <= 0 ? 0 : Math.min(7, Math.max(1, Math.ceil(count / 12)));
+  return (
+    <div className="draw-deck-slot" data-urgent={mustDraw || undefined}>
+      <button
+        className="pile draw-stack-3d"
+        disabled={disabled}
+        onClick={onDraw}
+        aria-label={`${t("game.draw")} (${count})`}
+        title={mustDraw ? "No playable card — click to draw!" : disabled ? `${count} cards in deck` : `Draw card (${count} left)`}
+      >
+        {mustDraw && (
+          <span className="draw-blink-sign" aria-hidden="true">
+            DRAW <span className="draw-blink-arrow">↓</span>
+          </span>
+        )}
+        <div className="stack-cube" style={{ "--layers": layers } as CSSProperties}>
+          {Array.from({ length: layers }, (_, i) => (
+            <div key={i} className="stack-slice" style={{ "--si": layers - i } as CSSProperties} aria-hidden="true" />
+          ))}
+          <div className="stack-top">
+            <Card faceDown />
+          </div>
+        </div>
+      </button>
+      <span className="deck-count-pill">{count}</span>
     </div>
   );
 }
@@ -183,7 +256,7 @@ function Table() {
   const hand = view.you.hand;
   const ms = Math.max(0, end.current - Date.now());
   const col = view.currentColor as CardColor | null;
-  const ov = hand.length <= 6 ? 0.08 : hand.length <= 10 ? 0.3 : 0.5;
+  const ov = hand.length <= 5 ? -0.08 : hand.length <= 9 ? 0.14 : hand.length <= 15 ? 0.26 : 0.34;
   const opps = positionOpps(view.players, me);
   const cur = view.players.find((p) => p.id === view.currentPlayerId);
   const flipSide = view.side; // "LIGHT" | "DARK" | undefined
@@ -221,43 +294,64 @@ function Table() {
     <main className="table-board" data-layout={view.players.length} aria-label="Game table"
           data-flip-side={flipSide}>
 
-      {/* ── Flip side banner ── */}
-      {flipSide && (
-        <div className={`flip-side-banner flip-side-banner--${flipSide.toLowerCase()}`}>
-          {flipSide === "LIGHT" ? "☀️ LIGHT SIDE" : "🌑 DARK SIDE"}
-        </div>
-      )}
-
-      {/* ── Power card row (Flex mode) ── */}
-      {view.mode === "flex" && view.powerCards && (
-        <div className="power-row">
-          {view.players.map(p => (
-            <div key={p.id} className={`power-card-mini ${view.powerCards![p.id] === "GREEN" ? "power-green" : "power-red"}`}>
-              <span>{p.name.slice(0, 5)}</span>
-              <span>{view.powerCards![p.id] === "GREEN" ? "⚡" : "🔴"}</span>
+      {/* ── Top mode banners (Flip side / Flex power) ── */}
+      {(flipSide || (view.mode === "flex" && view.powerCards)) && (
+        <div className="board-banners">
+          {flipSide && (
+            <div className={`flip-side-banner flip-side-banner--${flipSide.toLowerCase()}`}>
+              {flipSide === "LIGHT" ? "☀️ LIGHT SIDE" : "🌑 DARK SIDE"}
             </div>
-          ))}
+          )}
+          {view.mode === "flex" && view.powerCards && (
+            <div className="power-row">
+              {view.players.map(p => (
+                <div key={p.id} className={`power-card-mini ${view.powerCards![p.id] === "GREEN" ? "power-green" : "power-red"}`}>
+                  <span>{p.name.slice(0, 5)}</span>
+                  <span>{view.powerCards![p.id] === "GREEN" ? "⚡" : "🔴"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {view.mode === "flex" && myPower && (
+            <div className={`my-power-badge ${myPower === "GREEN" ? "power-green" : "power-red"}`}>
+              {myPower === "GREEN" ? "⚡ Power Ready" : "🔴 Power Used"}
+            </div>
+          )}
         </div>
       )}
 
-      {/* ── Opponent panels ── */}
-      {opps.top   && <OppPanel player={opps.top}   pos="top"   isCurrent={opps.top.id   === view.currentPlayerId} {...(view.powerCards?.[opps.top.id]   ? { powerState: view.powerCards[opps.top.id] }   : {})} />}
-      {opps.left  && <OppPanel player={opps.left}  pos="left"  isCurrent={opps.left.id  === view.currentPlayerId} {...(view.powerCards?.[opps.left.id]  ? { powerState: view.powerCards[opps.left.id] }  : {})} />}
-      {opps.right && <OppPanel player={opps.right} pos="right" isCurrent={opps.right.id === view.currentPlayerId} {...(view.powerCards?.[opps.right.id] ? { powerState: view.powerCards[opps.right.id] } : {})} />}
+      {/* ── Opponent seats (desktop: around table; mobile: compact top strip in CW order) ── */}
+      <div className="opps-strip" data-cw={view.direction === "CLOCKWISE"}>
+        {opps.left  && <OppPanel player={opps.left}  pos="left"  isCurrent={opps.left.id  === view.currentPlayerId} {...(view.powerCards?.[opps.left.id]  ? { powerState: view.powerCards[opps.left.id] }  : {})} />}
+        {opps.top.length > 0 && (
+          <div className="opp-top-group">
+            {opps.top.map(p => (
+              <OppPanel key={p.id} player={p} pos="top" isCurrent={p.id === view.currentPlayerId} {...(view.powerCards?.[p.id] ? { powerState: view.powerCards[p.id] } : {})} />
+            ))}
+          </div>
+        )}
+        {opps.right && <OppPanel player={opps.right} pos="right" isCurrent={opps.right.id === view.currentPlayerId} {...(view.powerCards?.[opps.right.id] ? { powerState: view.powerCards[opps.right.id] } : {})} />}
+      </div>
 
-      {/* ── Center ── */}
+      {/* ── Center discard pile ringed by inter-player direction arrows ── */}
       <div className="board-center">
-        <DirectionArrow direction={view.direction} />
-        <div className="pile-area">
-          <button className="pile" disabled={!mine || view.canPass}
-            onClick={() => send({ type: "game:draw" })} aria-label={t("game.draw")}>
-            <Card faceDown />
-          </button>
-          {view.topDiscard && <Card {...propsOf(view.topDiscard.defId)} />}
+        <div className="arena-stage">
+          <TurnRing direction={view.direction} playerCount={view.players.length} />
+          <div className="pile-area">
+            {view.topDiscard && <Card {...propsOf(view.topDiscard.defId, flipSide)} />}
+          </div>
         </div>
         {col && (
-          <div className="chip" aria-label={col}>
-            <svg viewBox="0 0 24 24" width="18" height="18"><use href={`#sym-${COLOR_SYMBOL[col]}`} /></svg> {col}
+          <div
+            className="chip"
+            aria-label={col}
+            title={col}
+            style={{
+              "--chip-c": `var(--c-${col.toLowerCase()})`,
+              color: (col === "YELLOW" || col === "GREEN" || col === "TEAL" || col === "ORANGE") ? "#10141a" : "#fff",
+            } as CSSProperties}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18"><use href={`#sym-${COLOR_SYMBOL[col]}`} /></svg>
           </div>
         )}
       </div>
@@ -272,6 +366,14 @@ function Table() {
         <p className="dim">{say(view)}</p>
       </div>
 
+      {/* ── 3-D Draw Stack (lower-left corner of player) ── */}
+      <DrawStack
+        count={view.drawCount}
+        disabled={!mine || view.canPass}
+        mustDraw={mine && !view.canPass && !iAmChallenger && !iAmTargetActor && ok.size === 0 && !(myPower === "GREEN" && flexOk.size > 0)}
+        onDraw={() => send({ type: "game:draw" })}
+      />
+
       {/* ── Human hand ── */}
       <div className="hand" style={{ "--ov": ov } as CSSProperties}>
         {hand.map((c) => (
@@ -281,7 +383,7 @@ function Table() {
             data-playable={mine && (ok.has(c.id) || flexOk.has(c.id)) && sel !== c.id ? true : undefined}
             data-flex={mine && flexOk.has(c.id) && !ok.has(c.id) ? true : undefined}
             onClick={() => { setSel(sel === c.id ? null : c.id); setUseFlex(false); }}>
-            <Card {...propsOf(c.defId)} />
+            <Card {...propsOf(c.defId, flipSide)} />
           </button>
         ))}
       </div>
@@ -304,13 +406,6 @@ function Table() {
           onClick={() => send({ type: "game:draw" })}>{t("game.draw")}</button>
         <button className="btn btn-danger" onClick={() => setAsk(true)}>{t("game.leave")}</button>
       </div>
-
-      {/* ── My power card indicator (Flex mode) ── */}
-      {view.mode === "flex" && myPower && (
-        <div className={`my-power-badge ${myPower === "GREEN" ? "power-green" : "power-red"}`}>
-          {myPower === "GREEN" ? "⚡ Power Ready" : "🔴 Power Used"}
-        </div>
-      )}
 
       {/* ── Wild color picker ── */}
       {pick && (
@@ -365,6 +460,9 @@ function Table() {
           </div>
         </div>
       )}
+
+      {/* ── Action card overlay ── */}
+      <ActionOverlay view={view} />
 
       {/* ── SVG sprite ── */}
       <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true"><defs>

@@ -36,7 +36,8 @@
 [data-mode="classic"], :root { --accent: var(--c-red); }
 [data-flip-side="DARK"] { --c-red: var(--c-pink); --c-yellow: var(--c-teal); --c-green: var(--c-orange); --c-blue: var(--c-purple); }
 
-body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-body)/1.5 var(--font-body); }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-body)/1.5 var(--font-body); overflow-x: clip; touch-action: manipulation; }
 h1, h2 { font-family: var(--font-display); line-height: 1.05; text-wrap: balance; overflow-wrap: anywhere; }
 button, [role="button"], input, select { min-height: var(--touch); min-width: var(--touch); font: inherit; }
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
